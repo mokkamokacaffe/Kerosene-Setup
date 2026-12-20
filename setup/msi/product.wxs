@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <!-- ProductCode is specific to this published version. Keep the family and component GUIDs in wix.json. -->
+  <Product Id="59CC4421-CDAC-4813-9CC7-A7B655FA1F49" UpgradeCode="{{.UpgradeCode}}"
+           Name="{{.Product}}" Version="{{.VersionOk}}" Language="1033" Manufacturer="{{.Company}}">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser"
+             InstallPrivileges="limited" Description="Kerosene Setup for Windows x64" />
+    <Media Id="1" Cabinet="wizard.cab" EmbedCab="yes" />
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Kerosene Setup is already installed." />
+    <Property Id="ARPCOMMENTS" Value="Community wizard for installing and managing Kerosene. Removing this app leaves game files and backups in place." />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/mokkamokacaffe/Kerosene-Setup" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/mokkamokacaffe/Kerosene-Setup/issues" />
+    <Icon Id="Kerosene.ico" SourceFile="..\app.ico" />
+    <Property Id="ARPPRODUCTICON" Value="Kerosene.ico" />
+
+    <Property Id="FRAMEWORK_RELEASE">
+      <RegistrySearch Id="Framework48" Root="HKLM" Key="SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full"
+                      Name="Release" Win64="yes" Type="raw" />
+    </Property>
+    <Condition Message="Kerosene Setup requires Windows x64 with .NET Framework 4.8 or later.">
+      Installed OR (VersionNT64 AND FRAMEWORK_RELEASE AND FRAMEWORK_RELEASE &gt;= "#528040")
+    </Condition>
+    <Condition Message="Install Kerosene Setup for the current Windows user only.">Installed OR NOT ALLUSERS</Condition>
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="LocalAppDataFolder">
+        <Directory Id="INSTALLDIR" Name="{{.Product}}">
+          <Component Id="Wizard" Guid="{{.Files.GUID}}" Win64="yes">
+            <File Id="WizardFile" Source="{{index .Files.Items 0}}" />
+            <File Id="VerifierFile" Source="..\BouncyCastle.Cryptography.dll" />
+            <Shortcut Id="StartSetup" Directory="ProgramMenuFolder" Name="{{.Product}}"
+                      Target="[#WizardFile]" WorkingDirectory="INSTALLDIR" Icon="Kerosene.ico"
+                      Description="Install Kerosene, use Workshop or manage your installations" />
+            <RegistryValue Root="HKCU" Key="Software\{{.Company}}\KeroseneSetup" Name="Version"
+                           Type="string" Value="[ProductVersion]" KeyPath="yes" />
+            <RemoveFolder Id="RemoveEmptyWizardFolder" On="uninstall" />
+          </Component>
+        </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder" />
+    </Directory>
+    <Feature Id="Setup" Title="{{.Product}}" Level="1" Absent="disallow">
+      <ComponentRef Id="Wizard" />
+    </Feature>
+    <!-- Interactive installer. The managed UI references the same desktop assembly
+         that Windows installs. No custom action runs the EXE. -->
+    <UI>
+      <EmbeddedUI Id="KeroseneUI" SourceFile="..\Kerosene.UI.dll" SupportBasicUI="no" />
+    </UI>
+    <!-- Native fallback for recovery, policies or systems without embedded UI. -->
+    <UIRef Id="WixUI_Minimal" />
+    <WixVariable Id="WixUIDialogBmp" Value="..\welcome.bmp" />
+    <WixVariable Id="WixUIBannerBmp" Value="..\banner.bmp" />
+    <WixVariable Id="WixUILicenseRtf" Value="..\terms.rtf" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALTEXT"
+              Value="Open Kerosene Setup from the Start menu to choose your game folders and Workshop items. You can also use it to update or remove a mod later." />
+  </Product>
+</Wix>

@@ -1,0 +1,64 @@
+name: Windows checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Wizard, Workshop, Pages and MSI
+    runs-on: windows-2025
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      # Build.ps1 and Build-Msi.ps1 check the SHA-256 of every download before use.
+      - name: Fetch the official archives and packaging tools
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v0.14.0-alpha --repo ACDevkit/Kerosene --dir dist/packages --pattern 'Kerosene-0.14.0-alpha-larp.zip' --pattern 'Kerosene-0.14.0-alpha-victory-darner.zip'
+          if ($LASTEXITCODE) { throw 'Could not download the Kerosene release.' }
+          gh release download wix3141rtm --repo wixtoolset/wix3 --dir dist/msi-tools --pattern wix314-binaries.zip
+          if ($LASTEXITCODE) { throw 'Could not download WiX.' }
+          gh release download 1.0.2 --repo mh-cbon/go-msi --dir dist/msi-tools --pattern go-msi-amd64.msi
+          if ($LASTEXITCODE) { throw 'Could not download go-msi.' }
+
+      - name: Install locked preview dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Build and test the desktop wizard, signed catalogue fixture and offline Edge preview
+        run: .\setup\Build.ps1 -FetchTools -Test -CatalogFixtures .\setup\tests\fixtures\workshop
+
+      - name: Check the published Pages previews match the generated HTML
+        run: |
+          function Compare-Preview($Generated, $Page) {
+            if ((Get-FileHash -LiteralPath $Generated).Hash -ne (Get-FileHash -LiteralPath $Page).Hash) {
+              throw "Refresh $Page from $Generated."
+            }
+          }
+          Compare-Preview dist/Kerosene-Setup.html docs/index.html
+          Compare-Preview dist/Kerosene-Workshop.html docs/workshop.html
+
+      - name: Build and verify the MSI, embedded controls and SHA-256
+        shell: pwsh
+        run: |
+          .\setup\Build-Msi.ps1
+          $hash = (Get-FileHash -LiteralPath dist/Kerosene-Setup.msi -Algorithm SHA256).Hash.ToLowerInvariant()
+          $manifest = Get-Content -LiteralPath dist/Kerosene-Setup.msi.sha256 -Raw
+          if ($manifest.TrimEnd() -cne "$hash  Kerosene-Setup.msi") { throw 'MSI checksum mismatch.' }
+          "MSI SHA-256 ``$hash``" >> $env:GITHUB_STEP_SUMMARY

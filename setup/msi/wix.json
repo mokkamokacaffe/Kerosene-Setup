@@ -1,0 +1,9 @@
+{
+  "product": "Kerosene Setup",
+  "company": "mokkamokacaffe",
+  "upgrade-code": "80213A2F-95C3-422C-90B5-4A9806F906F4",
+  "files": {
+    "guid": "2024AEF2-216F-4639-A8D4-926A9DBB5D6F",
+    "items": ["bin/Kerosene-Setup.exe"]
+  }
+}

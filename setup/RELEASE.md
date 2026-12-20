@@ -1,25 +1,20 @@
-**Kerosene Setup 0.1.0 · Windows x64 · 20 December 2026**
+**Kerosene Setup 0.1.5 · Community Edition** brings the Windows wizard and Workshop manager together in their own project. Pick your emulator folders, choose a theme or addons, and review every change before installing.
 
-Install [Kerosene 0.14.0-alpha](https://github.com/ACDevkit/Kerosene/releases/tag/v0.14.0-alpha) and ViceHook for offline story mode, or add plugins to a copy you already use. This refresh updates the wizard and interactive preview. The bundled version of Kerosene stays the same.
+[Try the wizard](https://mokkamokacaffe.github.io/Kerosene-Setup/) · [Explore Workshop](https://mokkamokacaffe.github.io/Kerosene-Setup/workshop.html) · [Installation guide](https://github.com/mokkamokacaffe/Kerosene-Setup/blob/main/setup/README.md)
 
-[Download the Windows installer](https://github.com/mokkamokacaffe/Kerosene/releases/download/setup-v0.1.0/Kerosene-Setup.exe) · [Try the offline HTML preview](https://github.com/mokkamokacaffe/Kerosene/releases/download/setup-v0.1.0/Kerosene-Setup.html) · [Read the guide](https://github.com/mokkamokacaffe/Kerosene/tree/feature/windows-setup/setup) · [SHA-256 checksums](https://github.com/mokkamokacaffe/Kerosene/releases/download/setup-v0.1.0/SHA256SUMS.txt)
+### Getting started
 
-### Choose what to install
+- Open **Kerosene-Setup.msi** on Windows x64 with .NET Framework 4.8. The MSI includes both official [Kerosene v0.14.0-alpha](https://github.com/ACDevkit/Kerosene/releases/tag/v0.14.0-alpha) packages and ViceHook for offline story mode.
+- Choose **Install Kerosene**, **Workshop** for an existing copy, or **Manage installations** to update, repair or remove a copy. Back up custom builds before replacing them.
+- Use **Online** to browse themes and addons, filter by **Staff pick** and **Verified by the team**, and review the exact signed versions available. **Offline** accepts trusted local files and folders.
+- Installing or removing the Windows wizard is separate from changing your game folders. Removing Setup from Windows leaves game copies and backups in place.
 
-- **Install Kerosene** sets up one or more emulator folders. Close the game first. You can add trusted plugins before reviewing the file changes.
-- **Install addons only** keeps your current menu and settings. Use this option if you want to keep a custom build. Drop extracted addon folders into Setup or place them in an `Addons` folder beside the EXE and choose **Find nearby**.
-- **Manage installations** lets you update, repair or remove Kerosene. Setup now explains which copies qualify for each action.
+### Changes in 0.1.5
 
-### What changed
+Windows now points to this [project](https://github.com/mokkamokacaffe/Kerosene-Setup) and its [issue tracker](https://github.com/mokkamokacaffe/Kerosene-Setup/issues) for support. The installer has a new product code for upgrading 0.1.4 and keeps the same upgrade family. The bundled Kerosene version stays at 0.14.0-alpha.
 
-- **Search again** remembers manually added folders and rechecks each selection. **Back** keeps your update choices when the folders and their settings are unchanged.
-- **Automatically check for Kerosene updates** shows a notice in game. You decide when to install. Eligible Workshop addons have a separate automatic update option.
-- Step counts now follow the task you selected. The preview includes examples of mixed settings, conflicts and rollback.
+### Files and verification
 
-### Testing and requirements
+The MSI is unsigned. Compare the output of `Get-FileHash .\Kerosene-Setup.msi -Algorithm SHA256` with **SHA256SUMS.txt**. The two HTML files are interactive offline previews with sample folders and a catalogue snapshot. They make no installation changes.
 
-This unsigned community preview requires Windows x64 and .NET Framework 4.8. Back up custom builds before replacing them with the upstream release. The HTML preview simulates setup in your browser.
-
-All 66 Windows checks passed using disposable folders. The offline browser checks passed. A player confirmed the wizard opened, displayed the Kerosene artwork and detected a local addon. In-game addon loading remains unverified.
-
-The refreshed EXE has SHA-256 `58771b2650bc4615fdbe1bc9aeafc8e34c134099c707057e05d93f72ca19f7fb`.
+This community tool is maintained by mokkamokacaffe. Kerosene code and artwork © ACDevkit and contributors. See [third-party credits](https://github.com/mokkamokacaffe/Kerosene-Setup/blob/main/THIRD-PARTY.md) and the licences included with the software.

@@ -1,0 +1,6 @@
+* text=auto eol=lf
+*.png binary
+*.sig binary
+setup/tests/fixtures/workshop/index.json -text
+docs/*.html -diff linguist-generated
+setup/preview/catalogue.js linguist-generated

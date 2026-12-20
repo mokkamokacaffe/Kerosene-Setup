@@ -34,6 +34,7 @@ namespace KeroseneSetup
 
         void Welcome()
         {
+            if (source.Tag != Release.Bundled) source = new Release();
             Begin(0, null, null);
             Add(Text("Welcome to", 40, true), 0, 0);
             var title = Text("Kerosene Setup", 40, true);
@@ -43,15 +44,17 @@ namespace KeroseneSetup
                     "For offline story mode. Choose what to set up, then review the changes before anything is installed.",
                     16, false, Muted),
                 0, 22);
-            primary = Card("＋", "Install Kerosene", "Set up the menu, ViceHook and optional addons.",
+            primary = Card("＋", "Install Kerosene", "Install the menu, ViceHook and optional Workshop items.",
                            () => Start(Mode.Install));
             primary.Background = Paint("#39212F");
             primary.BorderBrush = Paint("#BC5565");
-            Card("◇", "Install addons only", "Add plugins to Kerosene without replacing the menu.",
+            Card("◇", "Workshop", "Install addons and themes for an existing copy.",
                  () => Start(Mode.Addons));
             Card("↻", "Manage installations", "Check for updates, repair or uninstall an existing copy.",
                  Manage);
             Add(Text(Count() + "  ·  Replaced files are backed up.", 13, false, Muted), 8);
+            if (app != null && !app.Completed)
+                buttons.Children.Add(ButtonFor("Windows app…", WindowsOptions));
             buttons.Children.Add(ButtonFor("Close", Close, false, true));
         }
 
@@ -64,11 +67,13 @@ namespace KeroseneSetup
         void Manage()
         {
             Begin(0, "Manage Kerosene", Count() + ". Setup has v" + source.Tag + " available.");
+            if (source.Tag != Release.Bundled)
+                Add(ButtonFor("Use bundled v" + Release.Bundled + " offline", () => { source = new Release(); Manage(); }));
             Card("↓", "Update Kerosene", "Install the selected release over older copies.",
                  () => Start(Mode.Update, true));
             Card("✧", "Repair installation", "Restore missing files for the matching release.",
                  () => Start(Mode.Repair, true));
-            Card("◇", "Install addons only", "Keep the installed version and its settings.",
+            Card("◇", "Workshop", "Add themes and addons without replacing Kerosene.",
                  () => Start(Mode.Addons, true));
             Card("＋", "Add another emulator", "Set up a location without Kerosene.",
                  () => Start(Mode.Install, true));
@@ -112,9 +117,12 @@ namespace KeroseneSetup
         void Start(Mode choice, bool manage = false)
         {
             mode = choice;
+            SetupLog.Write("game.task mode=" + mode);
             fromManage = manage;
             selected.Clear();
             plugins.Clear();
+            ResetWorkshop();
+            plan = null;
             accepted = false;
             optionTargets.Clear();
             optionSettings.Clear();
@@ -153,6 +161,7 @@ namespace KeroseneSetup
                                                zip.GetEntry("licenses/" + name).Open())) return r.ReadToEnd();
                                 })
                         .ToArray();
+                notices[2] += "\r\n\r\n" + Files.Utf8.GetString(Release.Resource("BouncyCastle-LICENSE.md"));
             }
             var doc = new TextBox { IsReadOnly = true,
                                     TextWrapping = TextWrapping.Wrap,
@@ -285,6 +294,8 @@ namespace KeroseneSetup
             try
             {
                 RefreshTargets(await Task.Run(() => IncludeManualFolders(discovery.Find())), repeat);
+                if (!repeat && app != null && app.RemovalRequested && !app.Completed)
+                    WindowsOptions();
             }
             catch (Exception e)
             {
@@ -303,7 +314,7 @@ namespace KeroseneSetup
         }
         void Locations()
         {
-            string t = mode == Mode.Addons   ? "Install addons only"
+            string t = mode == Mode.Addons   ? "Workshop"
                        : mode == Mode.Remove ? "Choose copies to remove"
                        : mode == Mode.Update ? "Choose copies to update"
                        : mode == Mode.Repair ? "Choose copies to repair"
@@ -311,8 +322,10 @@ namespace KeroseneSetup
             Begin(
                 2, t,
                 mode == Mode.Addons
-                    ? "Select one or more existing installations. Setup won’t change Kerosene or ViceHook."
+                    ? "Select one or more existing installations. Your Kerosene version, ViceHook and update preferences stay in place."
                     : "Close the game and choose your emulator folders. Setup will show the changes before it writes files.");
+            if (mode != Mode.Addons && source.Tag != Release.Bundled)
+                Note("Kerosene v" + source.Tag + " needs a GitHub download, including with local Workshop items. For offline use, go back and choose the bundled version.", Gold);
             var available = targets.Where(x => Unavailable(x) == null).ToList();
             foreach (var item in available)
             {
@@ -372,7 +385,7 @@ namespace KeroseneSetup
             Put(g, manual, 1);
             Add(g);
             Add(Text("You can also paste a folder or executable path above.", 13, false, Muted));
-            Next(mode == Mode.Remove ? "Review   →" : mode == Mode.Addons ? "Choose addons   →" : "Next   →",
+            Next(mode == Mode.Remove ? "Review   →" : "Workshop   →",
                  () =>
                  {
                      if (mode == Mode.Remove)
@@ -390,6 +403,7 @@ namespace KeroseneSetup
                      {
                          updates = Common(false);
                          autoAddons = Common(true);
+                         ReadWorkshopSettings();
                          optionTargets.Clear();
                          optionTargets.UnionWith(paths);
                          optionSettings.Clear();
@@ -418,116 +432,6 @@ namespace KeroseneSetup
             return flags.Count == 1 ? (bool ?) flags[0]: null;
         }
 
-        static IEnumerable<string> Nearby()
-        {
-            string dir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Addons");
-            if (!Directory.Exists(dir))
-                return new string[0];
-            Files.NoLinks(dir);
-            return Directory.EnumerateFileSystemEntries(dir)
-                .Where(s => Directory.Exists(s) || Files.CI.Equals(Path.GetExtension(s), ".asi"))
-                .Take(17)
-                .ToArray();
-        }
-        void Import(IEnumerable<string> folders)
-        {
-            var next = new List<Addon>(plugins);
-            foreach (var folder in folders)
-            {
-                if (folder == null || next.Any(p => Files.CI.Equals(p.Source, folder)))
-                    continue;
-                next.Add(Addon.Open(folder));
-                Addon.Validate(next);
-            }
-            plugins.Clear();
-            plugins.AddRange(next);
-            Options();
-        }
-
-        void Options()
-        {
-            Begin(
-                3, mode == Mode.Addons ? "Choose your addons" : "Addons & updates",
-                (mode == Mode.Addons ? "" : "Addons are optional. ") +
-                    "Drop extracted folders below or put them in an Addons folder beside Setup and choose Find nearby.");
-            var zone = new Border { Background = Paint("#211C2E"),      BorderBrush = Paint("#534461"),
-                                    BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(10),
-                                    Padding = new Thickness(12),        AllowDrop = true };
-            var group = new StackPanel();
-            group.Children.Add(Text("＋   Drop extracted folders or .asi files here", 15, true));
-            var row = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
-            row.Children.Add(
-                ButtonFor("Add folder…", () => Import(new[] { Browse("Choose one extracted addon") })));
-            row.Children.Add(ButtonFor("Add files…", () =>
-                                                     {
-                                                         var picker = new Microsoft.Win32.OpenFileDialog {
-                                                             Multiselect = true,
-                                                             Filter = "Windows plugins|*.asi"
-                                                         };
-                                                         if (picker.ShowDialog(this) == true)
-                                                             Import(picker.FileNames);
-                                                     }));
-            row.Children.Add(
-                ButtonFor("Find nearby",
-                          () =>
-                          {
-                              var paths = Nearby().ToList();
-                              Files.Require(paths.Count > 0,
-                                            "Put extracted addon folders inside\n" +
-                                                Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Addons"));
-                              Import(paths);
-                          }));
-            group.Children.Add(row);
-            zone.Child = group;
-            zone.Drop += (s, e) =>
-            {
-                try
-                {
-                    if (e.Data.GetDataPresent(DataFormats.FileDrop))
-                        Import((string[])e.Data.GetData(DataFormats.FileDrop));
-                }
-                catch (Exception ex)
-                {
-                    Error(ex);
-                }
-            };
-            Add(zone);
-            foreach (var plugin in plugins)
-            {
-                var line = Columns(100);
-                var remove = ButtonFor("Remove", () =>
-                {
-                    plugins.Remove(plugin);
-                    Options();
-                }, false, true);
-                AutomationProperties.SetName(remove, "Remove " + plugin.Name + " from the list");
-                Put(line, remove);
-                Put(line,
-                    Text(plugin.Name + "   ·   " + plugin.Data.Count + " file(s)\n" + plugin.Source, 13, false,
-                         Muted),
-                    1);
-                Add(line);
-            }
-            if (mode != Mode.Addons)
-            {
-                Choice("Automatically check for Kerosene updates", updates, v => updates = v, !updates.HasValue);
-                Add(Text("Get a notice in game. You choose when to install the update.", 13,
-                         false, Muted));
-                Choice("Automatic updates for Workshop addons", autoAddons, v => autoAddons = v,
-                       !autoAddons.HasValue);
-                Add(Text(
-                    "When Workshop is enabled it can install addon updates at startup. Local-only plugins are excluded.",
-                    13, false, Muted));
-                if (!updates.HasValue || !autoAddons.HasValue)
-                    Add(Text("A dash keeps each installation’s current preference.", 13, false, Gold));
-            }
-            else
-                Add(Text("Only the selected addon files will be added. Existing addon settings stay in place.",
-                         14, false, Muted));
-            Next("Review   →", Review, Locations);
-            primary.IsEnabled = mode != Mode.Addons || plugins.Count != 0;
-        }
-
         void Working(string headline, string message, int step = 0)
         {
             busy = true;
@@ -539,6 +443,11 @@ namespace KeroseneSetup
         void Stop()
         {
             var pending = cancellation;
+            if (pending != null && fetching)
+            {
+                pending.Cancel();
+                return;
+            }
             if (pending == null)
             {
                 closeWhenIdle = true;
@@ -563,21 +472,65 @@ namespace KeroseneSetup
 
         async void Review()
         {
-            Working("Preparing your review",
-                    "Checking the selected files and package checksums. Nothing will be installed yet.", 4);
+            if (app != null && !app.Installed && mode != Mode.Remove)
+            {
+                WindowsConfirmation(WindowsAction.Install, Review, Revise);
+                return;
+            }
+            var online = workshop.Items.Where(i => !i.Local).ToList();
+            SetupLog.Write("game.review mode=" + mode + " targets=" + selected.Count + " online=" + online.Count +
+                           " local=" + (workshop.Items.Count - online.Count));
+            Working("Preparing your review", online.Count == 0 ?
+                    "Checking the selected files. No game changes yet." :
+                    "Rechecking the signed catalogue and downloading your selection for verification. No game changes yet.", 4);
+            var status = Text("", 13, false, Muted);
+            if (online.Count > 0)
+            {
+                Add(status);
+                StartDownload();
+            }
             try
             {
-                plan = await Task.Run(
-                    () => new Plan(discovery.Home, source, mode, selected, plugins, updates, autoAddons));
+                var options = InstallationOptions();
+                var token = cancellation == null ? CancellationToken.None : cancellation.Token;
+                plan = await Task.Run(() =>
+                {
+                    if (online.Count > 0)
+                    {
+                        WorkshopCatalog.RefreshSelection(online, token);
+                        foreach (var i in online)
+                        {
+                            token.ThrowIfCancellationRequested();
+                            Dispatcher.Invoke(new Action(() => status.Text = "Checking " + i.Name + "   ·   v" + i.Version));
+                            WorkshopCatalog.Download(i, token);
+                        }
+                    }
+                    token.ThrowIfCancellationRequested();
+                    if (mode != Mode.Addons && mode != Mode.Remove)
+                        foreach (var t in selected.Where(x => optionSettings.ContainsKey(x.Mods)))
+                            Files.Require(Files.CI.Equals(optionSettings[t.Mods], Files.Digest(t.Settings)),
+                                "Settings changed. Go back to the folder list and review the update preferences again.");
+                    return new Plan(discovery.Home, source, mode, selected, plugins, updates, EnabledAddonUpdates(), options);
+                });
+                token.ThrowIfCancellationRequested();
+                SetupLog.Write("game.review ready=true changes=" + plan.Batch.Changes.Count + " applied=false");
                 Summary();
+            }
+            catch (OperationCanceledException)
+            {
+                SetupLog.Write("game.review cancelled=true");
+                Revise();
+                Note("Cancelled. No game files were changed.");
             }
             catch (Exception e)
             {
+                SetupLog.Failure("game.review", e);
                 Revise();
                 Error(e);
             }
             finally
             {
+                EndDownload();
                 busy = false;
                 if (closeWhenIdle)
                     Close();
@@ -592,11 +545,13 @@ namespace KeroseneSetup
         {
             var batch = plan.Batch;
             string verb = mode == Mode.Remove   ? "Uninstall"
-                          : mode == Mode.Addons ? "Install addons"
+                          : mode == Mode.Addons ? "Install selection"
                                                 : mode.ToString();
-            Begin(4, "Ready to " + verb.ToLowerInvariant(),
+            Begin(4, mode == Mode.Addons ? "Review your selection" : "Ready to " + verb.ToLowerInvariant(),
                   batch.Changes.Count + (batch.Changes.Count == 1 ? " file change." : " file changes.") +
                       " Setup backs up every file it replaces or removes.");
+            if (app != null && app.Installed && app.Result == WindowsResult.Verified)
+                Note("✓  Windows app verified. Your game changes are waiting for confirmation.", Mint);
             foreach (var t in plan.Targets)
             {
                 Add(Text(t.Name + "   ·   " +
@@ -609,15 +564,14 @@ namespace KeroseneSetup
                          Muted));
             }
             if (mode != Mode.Remove && mode != Mode.Addons)
-                Add(Text("Update checks " + Flag(updates) + "   ·   Automatic Workshop addon updates " +
-                             Flag(autoAddons),
-                         13, false, Muted));
+                Add(Text(UpdateDescription(), 13, false, Muted));
             var details = new List<string>();
             foreach (var plugin in plugins)
             {
                 Add(Text("＋  " + plugin.Name + "   ·   " + plugin.Data.Count + " file(s)", 14, true, Mint));
                 details.Add(plugin.Source + "\nSHA-256  " + plugin.Digest + "\n");
             }
+            SummariseWorkshop(details);
             foreach (string s in batch.Notes.Distinct())
                 Note(s);
             foreach (string s in batch.Warnings.Distinct())
@@ -640,7 +594,7 @@ namespace KeroseneSetup
             Add(new Expander { Header = Text("File list and addon fingerprints", 14, true), Content = list,
                                Foreground = Paint(Ink) },
                 4);
-            bool trust = plugins.Count == 0, agree = batch.Warnings.Count == 0, remove = mode != Mode.Remove;
+            bool trust = !workshop.Items.Any(i => i.Kind == "addon") && plugins.Count == 0, agree = batch.Warnings.Count == 0, remove = mode != Mode.Remove;
             Action allow = () => primary.IsEnabled = trust && agree && remove;
             if (!trust)
                 Choice("I trust these addons. Native plugins can run code as my Windows account.", false,
@@ -672,6 +626,7 @@ namespace KeroseneSetup
             if (busy)
                 return;
             busy = true;
+            SetupLog.Write("game.commit mode=" + mode + " changes=" + plan.Batch.Changes.Count);
             Begin(4, "Applying changes",
                   "Keep the game closed. If you cancel, Setup will attempt to restore the previous files.");
             var progress =
@@ -698,6 +653,7 @@ namespace KeroseneSetup
             }
             catch (Exception e)
             {
+                SetupLog.Failure("game.commit", e);
                 Revise();
                 if (!testing && e is OperationCanceledException)
                     MessageBox.Show(this, "Setup cancelled before writing any files.", Title);
@@ -714,9 +670,10 @@ namespace KeroseneSetup
                 cancellation.Dispose();
                 cancellation = null;
             }
+            SetupLog.Write("game.complete verified=true changes=" + plan.Batch.Changes.Count);
             Begin(5,
                   mode == Mode.Remove   ? "Kerosene removed"
-                  : mode == Mode.Addons ? "Addons installed"
+                  : mode == Mode.Addons ? "Workshop complete"
                                         : "You’re good to go!",
                   plan.Batch.Changes.Count == 0 ? "Your files already matched."
                                                 : plan.Batch.Changes.Count + " file changes verified.");
@@ -730,10 +687,17 @@ namespace KeroseneSetup
                     "Launch the game as usual. In story mode use the default key above or RB + D-pad Left on Xbox and R1 + Left on PlayStation.");
             else
                 Note("Your personal settings and addons were kept.");
+            if (workshop.Items.Count > 0)
+                Note("Installed   ·   " + String.Join(", ", workshop.Items.Select(i =>
+                    i.Name + (i.Local ? "" : " v" + i.Version))) +
+                    (workshop.Active == null ? "" : "\nOn launch   ·   " + workshop.ActiveFile), Mint);
             foreach (string note in plan.Batch.Notes.Distinct())
                 Note(note);
             if (plan.Batch.Changes.Count != 0)
                 Add(Text("Backup index and report\n" + plan.Batch.Backup + @"\files.txt", 13, false, Muted));
+            if (mode == Mode.Remove && app != null && app.Installed && !app.Completed)
+                buttons.Children.Add(ButtonFor("Remove Setup too…",
+                    () => WindowsConfirmation(WindowsAction.Remove, null, WindowsOptions)));
             buttons.Children.Add(ButtonFor("Manage installations", async () =>
                                                                    {
                                                                        await Scan(false);

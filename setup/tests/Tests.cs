@@ -2,6 +2,8 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Automation;
 using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Controls;
@@ -19,7 +21,11 @@ namespace KeroseneSetup
             if (primary == null || !primary.IsEnabled)
                 throw new Exception("Expected an enabled forward button.");
             primary.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            var timeout = DateTime.UtcNow.AddSeconds(60);
+            WaitForWizard();
+        }
+        void WaitForWizard()
+        {
+            var timeout = DateTime.UtcNow.AddSeconds(120);
             while (busy && DateTime.UtcNow < timeout)
             {
                 var frame = new DispatcherFrame();
@@ -55,11 +61,14 @@ namespace KeroseneSetup
             RefreshTargets(IncludeManualFolders(new List<Target> { original }), true);
             Tests.Is(targets.Count == 1 && selected.Single() == original, "automatic and manual matches combine");
             Proceed();
-            foreach (var box in page.Children.OfType<CheckBox>())
+            WorkshopSettings();
+            var controls = page.Children.OfType<CheckBox>().ToArray();
+            foreach (var box in new[] { controls[0], controls[1], controls[4] })
             {
                 box.IsChecked = !box.IsChecked;
                 box.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
             }
+            Proceed();
             Tests.Is(updates == false && autoAddons == true, "the two update choices are independent");
             goBack.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             RefreshTargets(IncludeManualFolders(new List<Target>()), true);
@@ -128,6 +137,66 @@ namespace KeroseneSetup
             Tests.Is(Files.Digest(item.Asi) == original && File.Exists(Path.Combine(item.Mods, "Weather.asi")),
                      "native addon-only wizard preserves Kerosene");
         }
+        internal void CheckMsi(Target item, string nearby, bool success)
+        {
+            targets.Add(item);
+            Welcome();
+            var cards = page.Children.OfType<Button>().Select(AutomationProperties.GetName).ToArray();
+            Tests.Is(cards.SequenceEqual(new[] { "Install Kerosene", "Workshop", "Manage installations" }),
+                     "MSI shows all three desktop tasks");
+            if (success) Snapshot("msi-welcome");
+            Manage();
+            Tests.Is(page.Children.OfType<Button>().Select(AutomationProperties.GetName).SequenceEqual(
+                         new[] { "Update Kerosene", "Repair installation", "Workshop",
+                                 "Add another emulator", "Uninstall Kerosene" }),
+                     "MSI retains every maintenance choice");
+            if (success) Snapshot("msi-manage");
+            Start(Mode.Remove, true);
+            Tests.Is(!primary.IsEnabled && selected.Count == 0, "MSI never preselects game removals");
+            Welcome();
+            Proceed();
+            Accept();
+            Proceed();
+            Proceed();
+            Tests.Is(Nearby().Single() == nearby, "nearby addons resolve beside the source MSI");
+            Import(Nearby());
+            Proceed();
+            Tests.Is(!app.Completed && plan == null && !item.Installed, "Windows step waits for confirmation");
+            if (success) Snapshot("msi-register");
+            Proceed();
+            Tests.Is(app.Completed && app.Installed == success && !File.Exists(item.Asi),
+                     "Windows step alone never changes games");
+            if (success)
+            {
+                Tests.Is(plan != null && !primary.IsEnabled && plugins.Count == 1 && selected.Single() == item,
+                         "MSI review keeps selection and requires separate plugin approval");
+                Tests.Is(Walk(page).OfType<TextBlock>().Any(b => b.Text.Contains("Windows app verified")),
+                         "Windows success is distinguished from pending game changes");
+                Snapshot("msi-review");
+            }
+            else
+            {
+                Tests.Is(plan == null && primary == null, "unverified registration stops before game review");
+                Tests.Is(Walk(page).OfType<TextBlock>().Any(b => b.Text.Contains("has not registered")),
+                         "unconfirmed registration shows the specific reason");
+                Snapshot("msi-pending");
+            }
+        }
+        internal void CheckMsiRemove(Target installed)
+        {
+            targets.Add(installed);
+            WindowsOptions();
+            var actions = page.Children.OfType<Button>().ToList();
+            Tests.Is(actions.Select(AutomationProperties.GetName).SequenceEqual(
+                         new[] { "Uninstall Kerosene", "Remove Setup only" }), "interactive Windows removal separates scopes");
+            actions[0].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Tests.Is(!primary.IsEnabled && !app.Completed && selected.Count == 0, "removal waits for selected copies");
+            WindowsOptions();
+            page.Children.OfType<Button>().Last().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Tests.Is(!app.Completed, "app-only removal asks before proceeding");
+            Proceed();
+            Tests.Is(!app.Installed && File.Exists(installed.Asi), "removing Setup leaves the mod alone");
+        }
         void Snapshot(string file)
         {
             var root = (FrameworkElement)Content;
@@ -158,7 +227,8 @@ namespace KeroseneSetup
             autoAddons = false;
             Import(new[] { plugin.Source });
             Snapshot("options");
-            plan = new Plan(discovery.Home, source, mode, selected, plugins, updates, autoAddons);
+            var options = InstallationOptions();
+            plan = new Plan(discovery.Home, source, mode, selected, plugins, updates, autoAddons, options);
             Summary();
             Tests.Is(!primary.IsEnabled, "review requires trust");
             Snapshot("review");
@@ -176,8 +246,9 @@ namespace KeroseneSetup
     {
         static int passed;
         static readonly List<Addon> none = new List<Addon>();
-        static string dist = AppDomain.CurrentDomain.BaseDirectory;
-        static string root = Path.Combine(dist, "fixture-" + Guid.NewGuid().ToString("N"));
+        // Deep checkout paths can exceed the .NET Framework path limit during backup tests.
+        static readonly string fixtureParent = Path.GetFullPath(Path.GetTempPath());
+        static readonly string root = Path.Combine(fixtureParent, "fixture-" + Guid.NewGuid().ToString("N"));
         static string FileAt(string path, string value = "")
         {
             string p = Files.Under(root, path);
@@ -387,6 +458,21 @@ namespace KeroseneSetup
             var ui = new Wizard(d, true);
             ui.CheckFlow(d.Identify(FileAt(@"ui\bin\larp-setup-ui.exe")), one);
             ui.Close();
+            var package = FileAt(@"download\Kerosene-Setup.msi");
+            string nearby = Plugin(@"download\Addons\Local.asi");
+            foreach (bool ok in new[] { true, false })
+            {
+                var session = new WindowsSession(false, false, package,
+                    action => Task.FromResult(ok && action == WindowsAction.Install ? WindowsResult.Verified : WindowsResult.MissingVersion));
+                var test = new Wizard(d, true, session);
+                test.CheckMsi(d.Identify(FileAt(@"msi\bin\larp-fixture.exe")), nearby, ok);
+                test.Close();
+            }
+            var removal = new WindowsSession(true, true, null, action => Task.FromResult(action == WindowsAction.Remove ? WindowsResult.Verified : WindowsResult.Unknown));
+            var uninstall = new Wizard(d, true, removal);
+            uninstall.CheckMsiRemove(d.Identify(FileAt(@"ui\bin\larp-setup-ui.exe")));
+            uninstall.Close();
+            Is(removal.SourceFolder == WindowsSession.AppFolder, "maintenance falls back to installed app addon folder");
         }
         [STAThread]
         public static int Main(string[] args)
@@ -408,7 +494,24 @@ namespace KeroseneSetup
                     return 0;
                 }
                 SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
-                Run();
+                bool live = args.SequenceEqual(new[] { "--workshop-live" });
+                if (!live)
+                {
+                    SetupLogTests.Run(root);
+                    VerificationTests.Run(root);
+                    Run();
+                    WorkshopPlanTests.Run(root);
+                    if (args.Length == 1) CatalogTests.Run(args[0]);
+                }
+                if (args.Length == 1)
+                {
+                    System.Net.ServicePointManager.SecurityProtocol = System.Net.SecurityProtocolType.Tls12;
+                    var d = new Discovery(Path.Combine(root, "Local"));
+                    var ui = new Wizard(d, true);
+                    ui.CheckWorkshop(d.Identify(FileAt(@"ws\bin\larp-workshop.exe")),
+                        FileAt("Azure.ini", "name=Azure\naccent=#218adf"), live ? null : args[0]);
+                    ui.Close();
+                }
                 Console.WriteLine("Passed " + passed + " checks");
                 return 0;
             }
@@ -420,7 +523,7 @@ namespace KeroseneSetup
             finally
             {
                 string full = Path.GetFullPath(root);
-                if (Directory.Exists(full) && Path.GetDirectoryName(full) == dist.TrimEnd('\\') &&
+                if (Directory.Exists(full) && Path.GetDirectoryName(full) == fixtureParent.TrimEnd('\\') &&
                     System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(full),
                                                                  @"^fixture-[0-9a-f]{32}$"))
                     Directory.Delete(full, true);

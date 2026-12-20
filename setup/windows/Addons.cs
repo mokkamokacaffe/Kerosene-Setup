@@ -37,13 +37,13 @@ namespace KeroseneSetup
                    (BitConverter.ToUInt16(b, p + 22) & 0x2000) != 0;
         }
 
-        void Add(string path, string rel)
+        // Same destination and native-file rules for local addons and downloaded Workshop packages.
+        internal static void ValidatePath(string rel, string name)
         {
             Files.Require(rel.Length <= 160 &&
                               rel.Split('\\').All(s => Regex.IsMatch(s, @"^[A-Za-z0-9._ ()-]{1,64}$") &&
                                                        s == s.Trim() && !s.EndsWith(".")),
                           "Unsupported addon path: " + rel);
-            Files.Under(Path.GetDirectoryName(Source), rel);
             string[] parts = rel.Split('\\');
             string ext = Path.GetExtension(rel).ToLowerInvariant();
             if (ext == ".asi" || ext == ".dll")
@@ -61,13 +61,15 @@ namespace KeroseneSetup
                     parts.Length > 1 &&
                         ((parts.Length >= 4 && Files.CI.Equals(parts[0], "Kerosene") &&
                           Files.CI.Equals(parts[1], "addons")) ||
-                         (Files.CI.Equals(parts[0], Name) && !Files.CI.Equals(parts[0], "Kerosene-backup") &&
+                         (Files.CI.Equals(parts[0], name) && !Files.CI.Equals(parts[0], "Kerosene-backup") &&
                           !Files.CI.Equals(parts[0], "mods"))),
                     "Addon data must live in its own folder: " + rel);
             }
-            Files.Require(Data.Count < 64 && !Data.ContainsKey(rel),
-                          "Too many files or a duplicate path: " + rel);
-            var bytes = Files.Read(path, MaxBytes - size);
+        }
+
+        internal static void ValidateBytes(string rel, byte[] bytes)
+        {
+            string ext = Path.GetExtension(rel).ToLowerInvariant();
             if (ext == ".asi" || ext == ".dll")
             {
                 Files.Require(IsDll(bytes), "Expected a 64-bit Windows plugin: " + rel);
@@ -76,6 +78,16 @@ namespace KeroseneSetup
                                   !text.Contains("no .asi plugins in the ViceHook folder"),
                               "A renamed Kerosene or ViceHook binary cannot be used as an addon.");
             }
+        }
+
+        void Add(string path, string rel)
+        {
+            ValidatePath(rel, Name);
+            Files.Under(Path.GetDirectoryName(Source), rel);
+            Files.Require(Data.Count < 64 && !Data.ContainsKey(rel),
+                          "Too many files or a duplicate path: " + rel);
+            var bytes = Files.Read(path, MaxBytes - size);
+            ValidateBytes(rel, bytes);
             size += bytes.Length;
             Data.Add(rel, bytes);
         }

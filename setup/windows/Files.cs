@@ -152,12 +152,25 @@ namespace KeroseneSetup
                                            Guid.NewGuid().ToString("N").Substring(0, 8));
         }
 
-        public void Put(string path, byte[] bytes)
+        string Reserve(string path)
         {
             path = Files.Full(path);
             Files.NoLinks(path);
             Files.Require(paths.Add(path), "Two files target the same location:\n" + path);
             Files.Require(!Directory.Exists(path), "A directory is in the way:\n" + path);
+            return path;
+        }
+
+        // Pin a read-only input to this review, including the absence of an optional file.
+        public void ExpectUnchanged(string path)
+        {
+            path = Reserve(path);
+            unchanged.Add(path, Files.Digest(path));
+        }
+
+        public void Put(string path, byte[] bytes)
+        {
+            path = Reserve(path);
             string before = Files.Digest(path);
             string after = bytes == null ? null : Files.Hash(bytes);
             if (before == after)
@@ -215,7 +228,7 @@ namespace KeroseneSetup
             {
                 cancel.ThrowIfCancellationRequested();
                 Files.NoLinks(pair.Key);
-                Files.Require(Files.Digest(pair.Key) == pair.Value,
+                Files.Require(!Directory.Exists(pair.Key) && Files.Digest(pair.Key) == pair.Value,
                               "File changed since review. Review again:\n" + pair.Key);
             }
             if (Changes.Count == 0)
@@ -260,6 +273,7 @@ namespace KeroseneSetup
             }
             catch (Exception problem)
             {
+                SetupLog.Write("game.rollback count=" + applied.Count);
                 var failed = new List<string>();
                 foreach (var c in applied)
                 {
@@ -275,6 +289,7 @@ namespace KeroseneSetup
                         failed.Add(c.Path);
                     }
                 }
+                SetupLog.Write("game.rollback unresolved=" + failed.Count);
                 throw new IOException(problem.Message +
                                           (failed.Count == 0
                                                ? "\nAll file changes were rolled back."

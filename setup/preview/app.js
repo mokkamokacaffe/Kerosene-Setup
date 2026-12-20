@@ -62,7 +62,8 @@ const scenarios = [
   ['fresh', 'layers', 'Fresh install', 'Two emulators, no Kerosene'],
   ['mixed', 'scan', 'Mixed setup', 'Update LARP and install on VODKA'],
   ['maintenance', 'repair', 'Maintenance', 'Update, repair, add or remove'],
-  ['addons', 'layers', 'Install addons only', 'Add two example plugins to a working copy'],
+  ['workshop', 'shop', 'Explore Workshop', 'Browse addons and themes for a current copy'],
+  ['addons', 'layers', 'Older installation', 'Check Workshop compatibility on v0.13.1'],
   ['none', 'folder', 'No matches', 'Choose a folder manually'],
   ['open', 'pad', 'Game running', 'Close the simulated game and retry'],
   ['conflict', 'warn', 'Loader conflict', 'Back up another loader or skip the target'],
@@ -96,25 +97,32 @@ let scene, screen, targets, sel, action, terms, tab, stack, logVisible, attempt,
     done, rollback, progress;
 const selected = () => targets.filter(t => sel.has(t));
 const installed = () => targets.filter(t => t.v);
-const sample = ['Night Drive', 'Photo Tools', 'Radio Pack'];
-let plugins, trust, drafts;
+let trust, drafts;
 function clearOptions() {
-  plugins = new Set();
+  resetWorkshop();
   trust = false;
   drafts = new Map()
 }
 // Each location keeps its own draft through Back, rescans and changes to the selection.
 function preferences(t) {
-  if (!drafts.has(t)) drafts.set(t, {updates: t.updates ?? true, autoAddons: t.autoAddons ?? false});
+  if (!drafts.has(t)) drafts.set(t, {
+    updates: t.updates ?? true, autoAddons: t.autoAddons ?? false,
+    autoThemes: t.autoThemes ?? true, consentWorkshop: t.consentWorkshop ?? false,
+    checkWorkshop: t.checkWorkshop ?? true
+  });
   return drafts.get(t)
 }
 function setting(id) {
   const values = new Set(selected().map(t => preferences(t)[id]));
   return values.size === 1 ? values.values().next().value : null
 }
-function updateSummary({updates, autoAddons}) {
-  return 'Update checks ' + (updates ? 'on' : 'off') + ' · Automatic Workshop addon updates ' +
-      (autoAddons ? 'on' : 'off')
+function updateSummary({updates, autoAddons, autoThemes, consentWorkshop, checkWorkshop}) {
+  const yes = v => v ? 'on' : 'off';
+  const core = 'Update checks ' + yes(updates);
+  if (!consentWorkshop) return core + ' · Ask before connecting to Workshop';
+  if (!checkWorkshop) return core + ' · Workshop checks at startup off';
+  return core + ' · Automatic Workshop addon updates ' + yes(autoAddons) +
+      ' · Automatic theme updates ' + yes(autoThemes)
 }
 const verbs = {
   setup: 'Install',
@@ -122,9 +130,9 @@ const verbs = {
   repair: 'Repair',
   remove: 'Uninstall',
   add: 'Install',
-  addons: 'Install addons'
+  addons: 'Install selection'
 };
-const op = t => action === 'addons' ? 'Addons only' :
+const op = t => action === 'addons' ? 'Workshop only' :
     action === 'remove'             ? 'Uninstall' :
     action === 'repair'             ? 'Repair' :
     !t.v                            ? 'Install' :
@@ -150,8 +158,9 @@ function init(s = 'fresh') {
   targets = s === 'none' ? [] : [make('LARP'), make('VODKA')];
   clearOptions();
   if (s === 'mixed' || s === 'maintenance' || s === 'addons') targets[0].v = old;
-  if (s === 'mixed') Object.assign(targets[0], {updates: false, autoAddons: true});
-  if (s === 'addons') {
+  if (s === 'mixed') Object.assign(targets[0], {updates: false, autoAddons: true, consentWorkshop: true});
+  if (s === 'addons' || s === 'workshop') {
+    if (s === 'workshop') targets[0].v = version;
     action = 'addons';
     sel = new Set([targets[0]]);
     stack = ['welcome'];
@@ -159,7 +168,8 @@ function init(s = 'fresh') {
     attempt = 0;
     tab = 0;
     done = [];
-    show('select');
+    if (s === 'workshop') stack.push('select');
+    show(s === 'workshop' ? 'options' : 'select');
     return
   }
   if (s === 'maintenance') {
@@ -209,6 +219,7 @@ function panel(label, html, controls) {
       (step >= 0 ? 'Step ' + (step + 1) + ' of ' + stages.length + ' · ' : '') + label + '</b>' +
       (step >= 0 ? '<div class="bars" aria-hidden="true">' + bars + '</div>' : '') +
       '</div>';
+  $('wizard').classList.toggle('inWorkshop', screen === 'options');
   $('content').innerHTML = '<article>' + html + '</article>';
   $('foot').innerHTML = controls;
 }
@@ -242,27 +253,27 @@ function locationCount() {
 }
 function noCopies() {
   panel(
-      'Offline preview',
+      'Setup preview',
       heading('No Kerosene copies found',
               'This example starts without Kerosene. Install it first, or try a scenario with an existing copy.') +
           '<div class="stack">' +
           row('begin', 'layers', 'Install Kerosene', 'Choose an emulator and review the setup options.') +
-          row('scene:' + (screen === 'manage' ? 'maintenance' : 'addons'), 'flask', 'Try an installed copy',
+          row('scene:' + (screen === 'manage' ? 'maintenance' : 'workshop'), 'flask', 'Try an installed copy',
               'Reset the preview with sample installations.') + '</div>',
       btn('cancel', 'Close') + space + btn('back', 'Back', 'secondary'))
 }
 function render() {
   if (screen === 'welcome') {
     panel(
-        'Offline preview',
+        'Setup preview',
         '<div class="welcome">' +
             heading(
                 'Welcome to<br><span class="accent">Kerosene Setup</span>',
                 'Try setting up the GTA VI story mode menu. This preview uses sample folders and leaves your PC unchanged.') +
             '<div class="features">' +
             row('begin', 'layers', 'Install Kerosene',
-                'Choose your emulator. Setup includes ViceHook and controller support.') +
-            row('task:addons', 'add', 'Install addons only', 'Add plugins to a copy you already have.') +
+                'Include ViceHook and pick optional extras from Workshop.') +
+            row('task:addons', 'shop', 'Workshop', 'Install addons and themes for an existing copy.') +
             row('manage', 'repair', 'Manage installations',
                 'Update, repair or remove Kerosene.') +
             '</div></div>',
@@ -302,7 +313,7 @@ function render() {
             (current.length ? row('task:repair', 'repair', 'Repair installation',
                 damaged.length ? 'Missing files in ' + damaged.map(t => t.n).join(', ') + '.' :
                                  'Check for missing or damaged files.') : '') +
-            row('task:addons', 'layers', 'Install addons only', 'Keep your current menu and settings.') +
+            row('task:addons', 'shop', 'Workshop', 'Choose addons and themes for your installed copies.') +
             row('task:add', 'add', 'Add another emulator', 'Install a new copy in a different folder.') +
             row('task:remove', 'remove', 'Uninstall Kerosene', 'Keep your saves, settings and addons.') +
             '</div>',
@@ -315,7 +326,7 @@ function render() {
     const many = eligible(), choosing = ['setup', 'add'].includes(action);
     if (!many.length && !choosing) return noCopies();
     let title = choosing    ? 'Choose emulators' :
-        action === 'addons' ? 'Install addons only' :
+        action === 'addons' ? 'Workshop only' :
         action === 'remove' ? 'Select copies to remove' :
         action === 'update' ? 'Update Kerosene' :
                               'Repair Kerosene';
@@ -357,60 +368,19 @@ function render() {
                               btn('rescan', ic('reset') + ' Search again', 'link') + '</div>' :
                                  '') +
                      (many.length ? '<div class="muted" role="status" id="count">' + locationCount() + '</div>' : '')),
-        nav('options', action === 'remove' ? 'Review' : 'Next', !sel.size || scanning));
+        nav('options', action === 'remove' ? 'Review' : 'Workshop', !sel.size || scanning));
     return
   }
   if (screen === 'options') {
-    const solo = action === 'addons';
-    const option = (id, label, help) => {
-      const value = setting(id);
-      return '<label class="agree"><input type="checkbox" id="' + id + '" aria-describedby="' + id +
-          'Help" ' + (value ? 'checked' : '') + '>' + label + '</label><div class="muted optionHelp" id="' +
-          id + 'Help"><strong class="amber" ' + (value === null ? '' : 'hidden') +
-          '>Different settings. </strong>' + help + '</div>'
-    };
-    let ui =
-        heading(
-            solo ? 'Choose your addons' : 'Addons & updates',
-            (solo ? 'Choose at least one sample addon' : 'Addons are optional. You can install them later') +
-                (solo ? ' for ' + sel.size + ' selected location' + (sel.size === 1 ? '' : 's') : '') + '.') +
-        '<div class="h" style="margin:17px 0 10px">' +
-        btn('folders', ic('folder') + ' Add folder…', 'small') +
-        btn('nearby', ic('scan') + ' Find nearby addons', 'small') + '</div>' +
-        (plugins.size ? '<div class="lines pluginList">' +
-                 [...plugins]
-                     .map(
-                         i => line(
-                             sample[i] + '<div class="muted">Addons\\' + sample[i] + '\\' +
-                                 sample[i].replaceAll(' ', '') + '.asi</div>',
-                             btn('drop:' + i, 'Remove', 'link'), 'layers'))
-                     .join('') +
-                 '</div>' :
-                        info('Use Add folder for one sample or Find nearby addons for both examples beside Setup. No files are read.'));
-    if (!solo) {
-      const mixed = setting('updates') === null || setting('autoAddons') === null;
-      ui += (sel.size > 1 ? '<p class="muted scope">Changes apply to all ' + sel.size +
-                                ' folders. <span id="mixedHelp" ' + (mixed ? '' : 'hidden') +
-                                '>Leave a box with a dash unchanged to keep each folder’s setting.</span></p>' : '') +
-          option(
-                'updates', 'Check for Kerosene updates',
-                'Get a notice in game. You decide when to install.') +
-          option(
-                'autoAddons', 'Update Workshop addons automatically',
-                'Update at startup. This excludes local addons.');
-    }
-    panel('Options', ui, nav('review', 'Review', solo && !plugins.size));
-    if (!solo) {
-      for (const id of ['updates', 'autoAddons']) $(id).indeterminate = setting(id) === null
-    }
+    renderWorkshop();
     return
   }
   if (screen === 'review') {
     const a = selected(), block = a.some(isBad), remove = action === 'remove', v = taskVerb();
     const settings = !remove && action !== 'addons';
-    const mixed = settings && (setting('updates') === null || setting('autoAddons') === null);
+    const mixed = settings && mixedPreferences();
     let b = heading(
-        block ? 'Check these locations' : 'Ready to ' + v.toLowerCase(),
+        block ? 'Check these locations' : action === 'addons' ? 'Review your selection' : 'Ready to ' + v.toLowerCase(),
         block ? 'Resolve the warning or skip that folder to continue.' :
             'Review ' + a.length + ' selected folder' + (a.length === 1 ? '' : 's') +
                 '. These changes are simulated.');
@@ -448,15 +418,14 @@ function render() {
               remove ?
                   'Keep saves, settings, themes, bookmarks and addons. Restore backed-up loaders where available. Shared ViceHook files stay in place.' :
                   action === 'addons' ?
-                  'Keep existing Kerosene, ViceHook and settings. Only the selected addon files will change.' :
+                  'Keep Kerosene, ViceHook and your update preferences.' :
                   'Includes ViceHook. Replaced files are backed up. Your saves stay in place.' +
                       (mixed ? '' : '<br>' + updateSummary(preferences(a[0])) + '.'));
-    if (plugins.size)
-      b += '<div class="addonSummary"><strong>Sample addons</strong> · ' +
-          [...plugins].map(i => sample[i].replaceAll(' ', '') + '.asi').join(', ') +
-          '</div><label class="agree"><input type="checkbox" id="trust" ' + (trust ? 'checked' : '') +
-          '>I trust these addons. Native plugins run code as my Windows account.</label>';
-    panel('Review', b, nav('confirm', v, block || (plugins.size && !trust)));
+    if (!remove) b += workshopSummary();
+    const consent = needsTrust() ?
+        '<label class="agree ws-trust"><input type="checkbox" id="trust" ' + (trust ? 'checked' : '') +
+        '>I trust these addons to run code as my Windows account.</label>' : '';
+    panel('Review', b, consent + nav('confirm', v, block || (needsTrust() && !trust)));
     return
   }
   if (screen === 'progress') {
@@ -487,7 +456,7 @@ function render() {
         '<div class="bigIcon">' + ic('check') + '</div>' +
             heading(
                 removed                 ? 'Kerosene removed' :
-                    action === 'addons' ? 'Addons installed' :
+                    action === 'addons' ? 'Workshop complete' :
                     done.every(t => t.kind === 'Repair') ? 'Kerosene repaired' :
                     done.every(t => t.kind === 'Update') ? 'Kerosene updated' :
                                               'Setup complete',
@@ -501,6 +470,7 @@ function render() {
                         removed ? '' : '<span class="key">' + key(t.n) + '</span>'))
                 .join('') +
             '</div>' +
+            (removed || !ws.picks.size ? '' : workshopSummary(true)) +
             (removed ?
                  '' :
                  info(

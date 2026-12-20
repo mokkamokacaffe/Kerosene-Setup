@@ -19,7 +19,7 @@ function modal(t, body, controls = '') {
 function report() {
   modal(
       'Simulation report',
-      '<p class="lead">No files on your PC were read or changed.</p><div class="lines">' +
+      '<p class="lead">No files were changed. Only sample data and any names you chose were used.</p><div class="lines">' +
           done.map(
                   t => line(
                       targetLabel(t, t.outcome) + t.notes.map(s => '<div class="muted">' + s + '</div>').join(''),
@@ -86,11 +86,12 @@ function describe(t) {
       t.n === 'Nerr'                           ? 'Runtime mods folder' :
                                                  'mods';
   const path = '<p class="lead path">' + esc(t.path) + '</p>';
-  const addons = [...plugins].map(i => line(sample[i].replaceAll(' ', '') + '.asi', 'Add', 'layers')).join('');
+  const addons = chosen().map(i => line(esc(i.name), i.local ? 'Local' : 'Workshop', i.icon)).join('') +
+      (ws.active ? line('Use on launch', esc(ws.active.look), 'sky') : '');
   if (action === 'addons') {
     modal(
-        t.n + ' · Addons only',
-        path + '<p class="lead">Keep Kerosene v' + t.v + ' and all settings.</p><div class="lines">' +
+        t.n + ' · Workshop only',
+        path + '<p class="lead">Keep Kerosene v' + t.v + ' and update settings.</p><div class="lines">' +
             line('Mod location', sub, 'folder', 'muted') + addons +
             '</div>',
         btn('dismiss', 'Done', 'primary'));
@@ -162,8 +163,8 @@ function steps() {
       verb === 'Install' ? 'Installing Kerosene' : 'Applying changes';
   return action === 'addons' ?
       [
-        'Checking installation folders', 'Checking plugin paths', 'Backing up existing files',
-        'Adding selected plugins', 'Verifying addon files'
+        'Checking installation folders', 'Checking the Workshop selection', 'Backing up existing files',
+        'Adding selected items', 'Checking installed items'
       ] :
       action === 'remove' ?
       [
@@ -175,7 +176,7 @@ function steps() {
         verb === 'Repair' ? 'Checking for missing files' : verb === 'Update' ? 'Comparing versions' :
                                                                          'Checking installation folders',
         'Backing up existing files', 'Checking ViceHook',
-        core + (plugins.size ? ' and adding plugins' : ''), 'Verifying installed files'
+        core + (ws.picks.size ? ' and Workshop items' : ''), 'Verifying installed files'
       ]
 }
 function renderProgress() {
@@ -184,7 +185,7 @@ function renderProgress() {
       heading(
           ({
             Uninstall: 'Uninstalling Kerosene',
-            'Install addons': 'Installing addons',
+            'Install selection': 'Installing Workshop items',
             Repair: 'Repairing Kerosene',
             Update: 'Updating Kerosene',
             Install: 'Installing Kerosene'
@@ -256,16 +257,23 @@ function complete() {
   done = selected().map(t => {
     let kind = op(t), rm = kind === 'Uninstall', notes = [],
         outcome = ({Install: 'Installed', Update: 'Updated', Uninstall: 'Removed', Repair: 'Repaired'})[kind];
-    if (plugins.size) {
-      t.plugins = new Set([...(t.plugins || []), ...plugins]);
-      notes.push('Addons · ' + [...plugins].map(i => sample[i]).join(', '))
+    if (!rm && ws.picks.size) {
+      t.items ??= new Map();
+      for (const i of chosen()) {
+        t.items.set(i.id, i.name);
+        notes.push((i.local ? 'Local' : 'Workshop') + ' · ' + esc(i.name) + (i.version ? ' v' + i.version : ''))
+      }
+      if (ws.active) {
+        t.look = ws.active.look;
+        notes.push('Active theme · ' + esc(t.look))
+      }
     }
     if (action === 'addons')
       return {
         n: t.n,
         path: t.path,
-        outcome: 'Added ' + plugins.size + ' addon' + (plugins.size === 1 ? '' : 's') + ' · Kept v' + t.v,
-        notes: notes.concat('Core and settings unchanged.')
+        outcome: 'Workshop · Kept v' + t.v,
+        notes: notes.concat('Core and update settings unchanged.')
       };
     if (rm) {
       if (t.shared) notes.push('Shared ViceHook retained.');
@@ -313,6 +321,7 @@ function cancel() {
           btn('leave', active ? 'Cancel & roll back' : 'Close setup', 'primary'))
 }
 function act(str) {
+  if (str.startsWith('ws:')) return workshopAction(str.split(':').slice(1));
   const [a, b] = str.split(':'), t = targets[+b];
   if (dialog.open && !['pick'].includes(a)) dialog.close();
   switch (a) {
@@ -351,7 +360,7 @@ function act(str) {
                    '', 'pc', 'muted') +
               line('Select one or more folders. Use <strong>Add folder</strong> if yours is missing.',
                    '', 'folder', 'muted') +
-              line('Addons are optional. Review each location before confirming.', '', 'layers', 'muted') +
+              line('Optional addons and themes are in Workshop. Review each location before confirming.', '', 'layers', 'muted') +
               '</div>' + info('Use Scenarios to try updates, repairs or recovery after an interruption.'),
           btn('dismiss', 'Got it', 'primary'));
       break;
@@ -361,7 +370,7 @@ function act(str) {
           '<p class="lead">Try the Windows setup flow for Kerosene v' + version +
               '. Every scan, update and file operation is simulated in memory. No access to your game or folders is needed.</p>' +
               info(
-                  'Use Scenarios to try error recovery or maintenance. Tab moves between controls, Enter selects and Escape goes back.') +
+                  'The Online tab uses a saved catalogue from 20 December 2026. Themes are illustrations. Offline uses examples or file names you choose. Use Scenarios to try maintenance or recovery. Tab moves between controls, Enter selects and Escape goes back.') +
               '<p class="lead">' + link('https://kerosene.gg/docs/#install', 'Installation guide') + ' · ' +
               link('https://github.com/ACDevkit/Kerosene', 'Kerosene on GitHub') +
               '</p><p class="muted">Unofficial design preview. Kerosene artwork © 2026 ACDevkit and contributors.</p>',
@@ -394,36 +403,6 @@ function act(str) {
       }
       if (sel.size) go('options');
       break;
-    case 'folders':
-      modal(
-          'Choose a sample folder',
-          '<p class="lead">These are fictional examples of extracted addon folders.</p><div class="stack">' +
-              sample
-                  .map(
-                      (n, i) =>
-                          row('plugin:' + i, 'folder', n,
-                              plugins.has(i) ? 'Already selected' :
-                                               'Addons\\' + n + '\\' + n.replaceAll(' ', '') + '.asi'))
-                  .join('') +
-              '</div>',
-          btn('dismiss', 'Done', 'secondary'));
-      break;
-    case 'plugin':
-      plugins.add(+b);
-      trust = false;
-      render();
-      break;
-    case 'nearby':
-      plugins.add(0);
-      plugins.add(1);
-      trust = false;
-      render();
-      break;
-    case 'drop':
-      plugins.delete(+b);
-      trust = false;
-      render();
-      break;
     case 'back':
       back();
       break;
@@ -449,12 +428,13 @@ function act(str) {
       pick();
       break;
     case 'review':
-      if (sel.size && (action !== 'addons' || plugins.size)) go('review');
+      if (sel.size && readyWorkshop()) go('review');
       break;
     case 'resolve':
       resolve(t, b);
       break;
     case 'skip':
+      trust = false;
       sel.delete(t);
       if (!sel.size) {
         if (stack.at(-1) === 'options') stack.pop();
@@ -475,7 +455,7 @@ function act(str) {
       describe(t);
       break;
     case 'confirm':
-      if (selected().some(isBad) || !sel.size || (plugins.size && !trust)) break;
+      if (selected().some(isBad) || !sel.size || (needsTrust() && !trust) || !readyWorkshop()) break;
       if (action === 'remove')
         modal(
             'Uninstall Kerosene?',
@@ -521,7 +501,9 @@ function act(str) {
               installed()
                   .map(
                       t => line(
-                          targetLabel(t, t.damaged ? 'Missing files' : ''), 'v' + t.v,
+                          targetLabel(t, t.damaged ? 'Missing files' : '') +
+                              (t.items?.size ? '<div class="muted">' + [...t.items.values()].map(esc).join(', ') +
+                                  (t.look ? ' · Using ' + esc(t.look) : '') + '</div>' : ''), 'v' + t.v,
                           t.damaged ? 'warn' : 'circle', t.damaged ? 'amber' : 'ok'))
                   .join('') +
               '</div>',
@@ -552,11 +534,6 @@ document.addEventListener('change', e => {
     terms = el.checked;
     document.querySelector('[data-a=locate]').disabled = !terms
   }
-  if (el.id === 'updates' || el.id === 'autoAddons') {
-    for (const t of selected()) preferences(t)[el.id] = el.checked;
-    $(el.id + 'Help').querySelector('strong').hidden = true;
-    if ($('mixedHelp')) $('mixedHelp').hidden = setting('updates') !== null && setting('autoAddons') !== null
-  }
   if (el.id === 'trust') {
     trust = el.checked;
     document.querySelector('[data-a=confirm]').disabled = !trust || selected().some(isBad)
@@ -568,6 +545,7 @@ document.addEventListener('change', e => {
   }
   if (el.hasAttribute('data-index')) {
     const t = targets[+el.dataset.index];
+    trust = false;
     if (el.checked)
       sel.add(t);
     else
@@ -596,4 +574,4 @@ document.addEventListener('keydown', e => {
     document.querySelector('footer .primary:enabled, .welcome [data-a="begin"]')?.click()
   }
 });
-init();
+init(document.body.dataset.start);

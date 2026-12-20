@@ -1,0 +1,55 @@
+name: Report a bug
+description: Report a problem with Setup, Workshop installation or the browser preview.
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This report is public. [Report security concerns privately](https://github.com/mokkamokacaffe/Kerosene-Setup/security/advisories/new).
+        Omit names, paths and identifiers. Keep game files, backups and full logs private.
+  - type: input
+    id: version
+    attributes:
+      label: Setup version
+      description: For an upgrade, include the previous version too. For the preview, use the demo URL.
+      placeholder: "0.1.4 to 0.1.5"
+    validations:
+      required: true
+  - type: dropdown
+    id: entry
+    attributes:
+      label: How did you start Setup?
+      options:
+        - Windows Installer (.msi)
+        - Start menu
+        - Windows Installed apps
+        - Standalone executable
+        - Browser preview
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: Include the Windows and emulator versions if applicable. For the preview, give your browser version.
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Which options did you choose? For Workshop, include Online or Offline and the item name and version.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Expected and actual result
+      description: Include the exact error message with any private details removed. If you retried, what happened?
+    validations:
+      required: true
+  - type: textarea
+    id: events
+    attributes:
+      label: Relevant log lines
+      description: Optional. Choose View installation log. Copy just the relevant events after removing personal details.
+      render: text

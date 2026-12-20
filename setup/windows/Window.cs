@@ -14,7 +14,8 @@ using System.Net;
 
 [assembly:AssemblyTitle("Kerosene Setup")]
 [assembly:AssemblyDescription("Community Windows installer for Kerosene")]
-[assembly:AssemblyVersion("0.1.0.0")]
+[assembly:AssemblyVersion("0.1.5.0")]
+[assembly:System.Runtime.CompilerServices.InternalsVisibleTo("Kerosene.MsiUI")]
 
 namespace KeroseneSetup
 {
@@ -22,6 +23,12 @@ namespace KeroseneSetup
     {
         [STAThread]
         public static void Main()
+        {
+            Run(null);
+        }
+
+        // The MSI hosts this exact assembly on its UI thread. It never starts another process.
+        internal static void Run(WindowsSession windows)
         {
             bool first;
             using (var mutex = new Mutex(true, @"Local\KeroseneSetup-Desktop", out first))
@@ -36,11 +43,20 @@ namespace KeroseneSetup
                     ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
                     var d = new Discovery(
                         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
-                    new Application().Run(new Wizard(d));
+                    SetupLog.Start(Path.Combine(d.Home, "Logs"));
+                    SetupLog.Write(windows == null ? "entry.desktop" : "entry.msi installed=" + windows.Installed +
+                                   " remove=" + windows.RemovalRequested);
+                    new Application().Run(new Wizard(d, false, windows));
                 }
                 catch (Exception e)
                 {
+                    SetupLog.Failure("startup", e);
                     MessageBox.Show(e.Message, "Kerosene Setup");
+                }
+                finally
+                {
+                    SetupLog.Write("setup.closed");
+                    SetupLog.Start(null);
                 }
             }
         }
@@ -116,10 +132,11 @@ namespace KeroseneSetup
                                                                         : new GridLength(size) });
         }
 
-        public Wizard(Discovery d, bool test = false)
+        public Wizard(Discovery d, bool test = false, WindowsSession windows = null)
         {
             testing = test;
             discovery = d;
+            app = windows;
             Title = "Kerosene Setup";
             Icon = Picture("icon.png");
             FontFamily = new FontFamily("Segoe UI");
@@ -166,7 +183,8 @@ namespace KeroseneSetup
             Put(header, name);
             var controls = Bar();
             controls.HorizontalAlignment = HorizontalAlignment.Right;
-            controls.Children.Add(Text("COMMUNITY PREVIEW   ·   0.1.0    ", 11, true, Muted));
+            controls.Children.Add(Text("COMMUNITY EDITION   ·   0.1.5    ", 11, true, Muted));
+            controls.Children.Add(ButtonFor("View installation log", ViewInstallationLog, false, true));
             controls.Children.Add(ButtonFor("Help", Help, false, true));
             controls.Children.Add(ButtonFor("—", () => WindowState = WindowState.Minimized, false, true));
             controls.Children.Add(ButtonFor("✕", Close, false, true));
@@ -207,7 +225,9 @@ namespace KeroseneSetup
             Put(shell, main, 0, 1);
             Closing += (s, e) =>
             {
-                if (busy)
+                if (registering)
+                    e.Cancel = true;
+                else if (busy)
                 {
                     e.Cancel = true;
                     Stop();
@@ -223,6 +243,8 @@ namespace KeroseneSetup
                 if (e.Key == Key.Escape)
                 {
                     e.Handled = true;
+                    if (registering)
+                        return;
                     if (busy)
                         Stop();
                     else if (goBack != null)
@@ -241,10 +263,10 @@ namespace KeroseneSetup
             MessageBox.Show(
                 this,
                 "For offline story mode on Windows x64. Close your emulator and select the folder containing its launcher.\n\n" +
-                    "Place one extracted plugin per subfolder of Addons beside Setup or browse to each folder. Addons run code in your game. Only use trusted sources.\n\n" +
-                    "Automatic checks notify you in Kerosene. Use Check for updates here to get a verified release from ACDevkit/Kerosene on GitHub. Workshop manages its own addon updates.\n\n" +
+                    "Workshop opens on Online. Connect to kerosene.gg to browse, or use Offline for your own files. Place extracted addons in Addons and themes in Themes beside Setup. Only choose plugins you trust.\n\n" +
+                    "Automatic checks notify you in Kerosene. Use Check for updates here to get a verified release from ACDevkit/Kerosene on GitHub. Workshop manages updates for its own packages. The team badge refers to the displayed website version. Review shows the exact build that will install.\n\n" +
                     "Setup saves backups and file lists under\n" + discovery.Home +
-                    "\n\nCommunity preview by mokkamokacaffe. Kerosene artwork © ACDevkit and contributors.",
+                    "\n\nDeveloped by mokkamokacaffe for the Kerosene community.\nKerosene artwork © ACDevkit and contributors.",
                 Title);
         }
         Button ButtonFor(string title, Action click, bool hot = false, bool quiet = false)
@@ -275,6 +297,7 @@ namespace KeroseneSetup
         }
         void Error(Exception e)
         {
+            SetupLog.Failure("wizard", e);
             if (testing)
                 throw new InvalidOperationException("Test wizard error", e);
             MessageBox.Show(this, e.Message, Title, MessageBoxButton.OK, MessageBoxImage.Warning);

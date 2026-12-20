@@ -26,6 +26,7 @@ namespace KeroseneSetup
         readonly Release release;
         readonly List<Addon> addons;
         readonly bool? updates, workshop;
+        readonly WorkshopOptions options;
         readonly List<string> records;
 
         static string Id(Target t)
@@ -33,7 +34,7 @@ namespace KeroseneSetup
             return Files.Hash(Files.Utf8.GetBytes(t.Mods.ToUpperInvariant()));
         }
 
-        static string SetOption(string input, string key, string value, string remove)
+        internal static string SetOption(string input, string key, string value, string remove = null)
         {
             string nl = input.Contains("\r\n") ? "\r\n" : "\n";
             var lines = input.Replace("\r\n", "\n").Split('\n').ToList();
@@ -48,13 +49,17 @@ namespace KeroseneSetup
 
         public static bool CheckEnabled(Target t, bool addon = false)
         {
-            string key = addon ? "workshop_auto_addons" : "update_check";
-            var matches = Regex.Matches(Files.Text(t.Settings), @"(?im)^\s*" + key + @"\s*=\s*(\d+)");
-            return matches.Count == 0 ? !addon : matches[matches.Count - 1].Groups[1].Value != "0";
+            return ReadOption(t, addon ? "workshop_auto_addons" : "update_check", !addon);
+        }
+
+        public static bool ReadOption(Target t, string key, bool fallback)
+        {
+            var matches = Regex.Matches(Files.Text(t.Settings), @"(?im)^\s*" + Regex.Escape(key) + @"\s*=\s*(\d+)");
+            return matches.Count == 0 ? fallback : matches[matches.Count - 1].Groups[1].Value != "0";
         }
 
         public Plan(string setupHome, Release source, Mode action, IEnumerable<Target> selected,
-                    List<Addon> packages, bool? keepUpdated, bool? autoAddons = null)
+                    List<Addon> packages, bool? keepUpdated, bool? autoAddons = null, WorkshopOptions options = null)
         {
             Action = action;
             Targets = selected.ToList();
@@ -64,12 +69,15 @@ namespace KeroseneSetup
             addons = packages;
             updates = keepUpdated;
             workshop = autoAddons;
+            this.options = options ?? new WorkshopOptions();
             Files.Require(Targets.Count > 0 &&
                               Targets.Select(t => t.Mods).Distinct(Files.CI).Count() == Targets.Count,
                           "Choose distinct installations.");
-            Files.Require(action != Mode.Addons || packages.Count > 0, "Select at least one addon.");
-            Files.Require(action != Mode.Remove || packages.Count == 0, "Uninstall cannot add plugins.");
+            bool hasExtras = packages.Count > 0 || this.options.Items.Count > 0;
+            Files.Require(action != Mode.Addons || hasExtras, "Select at least one addon or theme.");
+            Files.Require(action != Mode.Remove || !hasExtras, "Uninstall cannot add Workshop items.");
             Addon.Validate(addons);
+            WorkshopPlan.Validate(this.options, addons);
             string reg = Path.Combine(Path.GetDirectoryName(home), "installs.txt");
             if (action != Mode.Addons)
                 records =
@@ -85,6 +93,13 @@ namespace KeroseneSetup
         {
             Files.NoLinks(t.Mods);
             t.CheckClosed();
+            if (Action == Mode.Addons)
+            {
+                // The compatibility decision depends on these files even though Setup leaves them alone.
+                Batch.ExpectUnchanged(t.Asi);
+                Batch.ExpectUnchanged(t.Hook);
+                Batch.ExpectUnchanged(Files.Under(t.Mods, @"Kerosene\version.txt"));
+            }
             t.Refresh();
             if (Action != Mode.Install)
                 Files.Require(t.Installed, "No Kerosene.asi in " + t.Mods);
@@ -96,6 +111,7 @@ namespace KeroseneSetup
                 Files.Require(File.Exists(t.Hook),
                               "ViceHook is missing. Repair Kerosene before installing addons.");
                 CheckDuplicates(t);
+                PrepareWorkshop(t, null);
                 AddPlugins(t);
                 return;
             }
@@ -156,15 +172,7 @@ namespace KeroseneSetup
             Batch.Put(Files.Under(t.Mods, @"Kerosene\version.txt"), Files.Utf8.GetBytes(release.Tag + "\r\n"));
             if (t.Loader != null)
                 PrepareLoader(t, package, existing, manifest);
-            if (updates.HasValue || workshop.HasValue)
-            {
-                string settings = Files.Text(t.Settings);
-                if (updates.HasValue)
-                    settings = SetOption(settings, "update_check", updates.Value ? "1" : "0", null);
-                if (workshop.HasValue)
-                    settings = SetOption(settings, "workshop_auto_addons", workshop.Value ? "1" : "0", null);
-                Batch.Put(t.Settings, Files.Utf8.GetBytes(settings));
-            }
+            PrepareWorkshop(t, package);
             if (t.Name == "Darner")
             {
                 string path = Path.Combine(t.Root, "darner-settings.txt");
@@ -189,6 +197,23 @@ namespace KeroseneSetup
                                               : "vd") +
                         "|" + arg + "|" + t.Mods);
             AddPlugins(t);
+        }
+
+        void PrepareWorkshop(Target t, Package package)
+        {
+            string original = Files.Text(t.Settings);
+            string settings = original;
+            if (Action != Mode.Addons)
+            {
+                if (updates.HasValue)
+                    settings = SetOption(settings, "update_check", updates.Value ? "1" : "0");
+                if (workshop.HasValue)
+                    settings = SetOption(settings, "workshop_auto_addons", workshop.Value ? "1" : "0");
+            }
+            settings = WorkshopPlan.Stage(Batch, t, package, package == null ? t.Version : release.Tag,
+                                          addons, options, settings);
+            if (original != settings)
+                Batch.Put(t.Settings, Files.Utf8.GetBytes(settings));
         }
 
         static void CheckDuplicates(Target t)

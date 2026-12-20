@@ -1,0 +1,7 @@
+/dist/
+node_modules/
+*.user
+*.suo
+.vs/
+*.log
+*.tmp

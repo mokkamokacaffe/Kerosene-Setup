@@ -1,0 +1,28 @@
+name: Suggest a feature
+description: Propose an improvement to the wizard, Workshop experience or preview.
+title: "[Feature] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For changes to the in-game menu, visit [ACDevkit/Kerosene](https://github.com/ACDevkit/Kerosene).
+        This report is public. Use fictional paths and remove private details from screenshots.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: Tell us which step gets in the way and how you handle it today.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: How should Setup help?
+      description: Describe the choices you would like to see and how you would know the change worked.
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Anything else to consider?
+      description: Include any specific emulator layout, accessibility needs or offline constraints.
